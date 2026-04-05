@@ -389,6 +389,18 @@ class DFineObjectDetector(ObjectDetector):
     backbone_cls = DFineBackbone
     preprocessor_cls = DFineObjectDetectorPreprocessor
 
+    @staticmethod
+    def _align_backbone_num_labels(backbone, num_classes):
+        backbone_num_labels = getattr(backbone, "num_labels", None)
+        if backbone_num_labels is None or backbone_num_labels == num_classes:
+            return backbone
+        if hasattr(backbone, "clone_with_num_labels"):
+            return backbone.clone_with_num_labels(num_classes)
+        raise ValueError(
+            "`DFineObjectDetector` requires `backbone.num_labels` to match "
+            "`num_classes`."
+        )
+
     def __init__(
         self,
         backbone,
@@ -412,6 +424,7 @@ class DFineObjectDetector(ObjectDetector):
         **kwargs,
     ):
         assert_bounding_box_support(self.__class__.__name__)
+        backbone = self._align_backbone_num_labels(backbone, num_classes)
 
         # === Functional Model ===
         image_input = keras.layers.Input(

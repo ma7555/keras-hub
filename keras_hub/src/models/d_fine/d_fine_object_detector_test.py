@@ -109,6 +109,36 @@ class DFineObjectDetectorTest(TestCase):
             "seed": 0,
         }
 
+    def _save_backbone_preset(self):
+        backbone = DFineBackbone(**self.base_backbone_kwargs)
+        preset_dir = self.get_temp_dir()
+        backbone.save_to_preset(preset_dir)
+        return preset_dir, backbone
+
+    def _assert_non_classification_weights_preserved(
+        self, source_backbone, target_backbone
+    ):
+        skipped_weight_names = (
+            "enc_score_head",
+            "class_embed_",
+            "denoising_class_embed",
+        )
+        source_weights = {
+            getattr(weight, "path", weight.name): np.array(weight)
+            for weight in source_backbone.weights
+        }
+        matched_weight_count = 0
+        for target_weight in target_backbone.weights:
+            weight_path = getattr(target_weight, "path", target_weight.name)
+            if any(name in weight_path for name in skipped_weight_names):
+                continue
+            source_weight = source_weights.get(weight_path)
+            if source_weight is None or source_weight.shape != target_weight.shape:
+                continue
+            self.assertAllClose(source_weight, np.array(target_weight))
+            matched_weight_count += 1
+        self.assertGreater(matched_weight_count, 0)
+
     @parameterized.named_parameters(
         ("default", False),
         ("denoising", True),
@@ -178,3 +208,59 @@ class DFineObjectDetectorTest(TestCase):
                 "*": {"max": 1.0, "mean": 0.03},
             },
         )
+
+    def test_backbone_from_preset_with_custom_num_labels(self):
+        preset_dir, source_backbone = self._save_backbone_preset()
+
+        backbone = DFineBackbone.from_preset(preset_dir, num_labels=2)
+
+        self.assertEqual(backbone.num_labels, 2)
+        self.assertEqual(backbone.enc_score_head.kernel.shape[-1], 2)
+        self.assertEqual(backbone.denoising_class_embed.input_dim, 3)
+        for class_embed_layer in backbone.decoder.class_embed:
+            self.assertEqual(class_embed_layer.kernel.shape[-1], 2)
+        self._assert_non_classification_weights_preserved(
+            source_backbone, backbone
+        )
+
+    def test_from_preset_with_custom_num_classes(self):
+        preset_dir, source_backbone = self._save_backbone_preset()
+
+        model = DFineObjectDetector.from_preset(
+            preset_dir,
+            num_classes=2,
+            bounding_box_format=self.bounding_box_format,
+            preprocessor=self.preprocessor,
+        )
+
+        self.assertEqual(model.num_classes, 2)
+        self.assertEqual(model.backbone.num_labels, 2)
+        self.assertEqual(model(np.array(self.images))["logits"].shape[-1], 2)
+        self._assert_non_classification_weights_preserved(
+            source_backbone, model.backbone
+        )
+
+        model.compile(optimizer="adam")
+        model.fit(x=self.images, y=self.bounding_boxes, batch_size=1)
+
+    def test_manual_backbone_with_custom_num_classes(self):
+        preset_dir, source_backbone = self._save_backbone_preset()
+        backbone = DFineBackbone.from_preset(preset_dir)
+
+        model = DFineObjectDetector(
+            backbone=backbone,
+            num_classes=2,
+            bounding_box_format=self.bounding_box_format,
+            preprocessor=self.preprocessor,
+        )
+
+        self.assertEqual(model.num_classes, 2)
+        self.assertEqual(model.backbone.num_labels, 2)
+        self.assertIsNot(model.backbone, backbone)
+        self.assertEqual(model(np.array(self.images))["logits"].shape[-1], 2)
+        self._assert_non_classification_weights_preserved(
+            source_backbone, model.backbone
+        )
+
+        model.compile(optimizer="adam")
+        model.fit(x=self.images, y=self.bounding_boxes, batch_size=1)

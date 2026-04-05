@@ -814,6 +814,43 @@ class DFineBackbone(Backbone):
         self.out_features = out_features
         self.initializer = initializer
 
+    @classmethod
+    def from_preset(cls, preset, load_weights=True, **kwargs):
+        num_labels = kwargs.pop("num_labels", None)
+        backbone = super().from_preset(
+            preset, load_weights=load_weights, **kwargs
+        )
+        if num_labels is None or backbone.num_labels == num_labels:
+            return backbone
+        return backbone.clone_with_num_labels(num_labels)
+
+    def clone_with_num_labels(self, num_labels):
+        if self.num_labels == num_labels:
+            return self
+        config = self.get_config()
+        config["num_labels"] = num_labels
+        cloned_backbone = self.__class__.from_config(config)
+        self.copy_compatible_weights(cloned_backbone)
+        return cloned_backbone
+
+    def copy_compatible_weights(self, target_backbone):
+        source_weights = {
+            self._get_weight_path(weight): weight for weight in self.weights
+        }
+        for target_weight in target_backbone.weights:
+            source_weight = source_weights.get(
+                self._get_weight_path(target_weight)
+            )
+            if source_weight is None:
+                continue
+            if tuple(source_weight.shape) != tuple(target_weight.shape):
+                continue
+            target_weight.assign(source_weight)
+
+    @staticmethod
+    def _get_weight_path(weight):
+        return getattr(weight, "path", weight.name)
+
     def get_config(self):
         config = super().get_config()
         serializable_labels = None
